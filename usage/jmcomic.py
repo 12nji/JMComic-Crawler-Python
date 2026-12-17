@@ -1,5 +1,4 @@
-# 2026-12-17: 2GB 精选：异世界 / deepseek娘化 / 修仙玄幻 / NTR / 催眠 / 多人
-# 单章完结 (episode_list == 1) + 彩漫 (tag/标题含 全彩/彩色/彩漫/color) + 日漫国漫(同人/单行本/短篇)
+# 2026-12-17: 1GB 同人彩漫：原神 / 海贼王 / 王者荣耀，按最热排序，品质优先（赞/观看）
 import os
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -21,7 +20,7 @@ def du(path):
     return total
 
 
-KWS = ['异世界', '修仙', '玄幻', 'NTR', '催眠', '多人', '群交', '后宫', 'deepseek', '深度求索', '娘化']
+KWS = ['原神', '海贼王', '海賊王', 'One Piece', '王者荣耀']
 COLOR_TAGS = ['全彩', '彩色', '彩漫', '彩頁', '彩页', '彩色版', '上色', 'coloring', 'color', 'full color', 'fullcolor', 'colour']
 BAD_CATS = ['韓漫', '韩漫', '美漫', '3D', 'cosplay', '英文站']
 
@@ -32,15 +31,23 @@ def is_color(album):
     return any(w.lower() in txt for w in COLOR_TAGS)
 
 
-def cat_ok(cat_title):
-    if not cat_title:
-        return True
-    t = str(cat_title)
-    return not any(b.lower() in t.lower() for b in BAD_CATS)
+def cp_ok(cat_title):
+    """同人文：只要 同人 分类"""
+    t = str(cat_title or '')
+    if not t:
+        return False
+    return '同人' in t
+
+
+def num(s):
+    try:
+        return float(str(s).replace(',', '').strip() or 0)
+    except Exception:
+        return 0.0
 
 
 def main():
-    target = int(os.environ.get('TARGET_MB', '2000')) * 1024 * 1024
+    target = int(os.environ.get('TARGET_MB', '1000')) * 1024 * 1024
     base = os.environ.get('JM_DOWNLOAD_DIR') or os.path.abspath(os.path.join(here, '..', 'hot_download'))
     os.makedirs(base, exist_ok=True)
 
@@ -52,7 +59,7 @@ def main():
     cand = []
     seen = set()
     for kw in KWS:
-        for page in range(1, 4):
+        for page in range(1, 6):
             for fn, label in ((client.search_site, 'site'), (client.search_tag, 'tag')):
                 try:
                     pg = fn(kw, page=page, order_by='mv', time='a')
@@ -78,7 +85,7 @@ def main():
 
     def one(item):
         aid, cat, kw = item
-        if not cat_ok(cat):
+        if not cp_ok(cat):
             return None
         try:
             album = client.get_album_detail(aid)
@@ -91,20 +98,24 @@ def main():
         if not is_color(album):
             return None
         nm = str(getattr(album, 'name', '') or '')
-        print('PICK %s | %s | pages=%s | cat=%s | kw=%s' % (aid, nm[:60], getattr(album, 'page_count', ''), cat, kw), flush=True)
-        return (kw, aid, nm, cat)
+        views = num(getattr(album, 'views', 0))
+        likes = num(getattr(album, 'likes', 0))
+        return (views, likes, kw, aid, nm, cat, str(getattr(album, 'page_count', '') or ''))
 
     picks = []
     with ThreadPoolExecutor(max_workers=8) as ex:
         for r in ex.map(one, cand):
             if r:
                 picks.append(r)
+    picks.sort(key=lambda x: (x[0], x[1]), reverse=True)
     print('CHOSEN', len(picks), flush=True)
+    for p in picks[:30]:
+        print('TOP views=%.0f likes=%.0f kw=%s aid=%s %s' % (p[0], p[1], p[2], p[3], p[4][:50]), flush=True)
 
-    # 按关键词轮流取，保证各类都有
+    # 各游戏轮流取，保证都有
     bykw = {}
-    for kw, aid, nm, cat in picks:
-        bykw.setdefault(kw, []).append((kw, aid, nm, cat))
+    for p in picks:
+        bykw.setdefault(p[2], []).append(p)
     ordered = []
     while any(bykw.values()):
         for kw in KWS:
@@ -114,11 +125,11 @@ def main():
     print('ORDERED', len(ordered), flush=True)
 
     albums = 0
-    for kw, aid, nm, cat in ordered:
+    for views, likes, kw, aid, nm, cat, pages in ordered:
         cur = du(base)
         if cur >= target:
             break
-        print('=== DOWNLOAD %s %s (have %.1f MB)' % (aid, nm[:50], cur / 1048576), flush=True)
+        print('=== DOWNLOAD %s %s (views=%.0f likes=%.0f have %.1f MB)' % (aid, nm[:50], views, likes, cur / 1048576), flush=True)
         try:
             option.download_album(aid)
             albums += 1
