@@ -1,7 +1,8 @@
-# 2026-12-17: 下载「热门」类：异世界 / deepseek娘化 / 修仙玄幻 / NTR / 催眠 / 多人
-# 要求：不要连载（一章就结束 = episode_list 只有 1 章）、要彩漫（tag 含 全彩/彩色/彩漫/color）、日漫国漫（同人/单行本/短篇）
+# 2026-12-17: 2GB 精选：异世界 / deepseek娘化 / 修仙玄幻 / NTR / 催眠 / 多人
+# 单章完结 (episode_list == 1) + 彩漫 (tag/标题含 全彩/彩色/彩漫/color) + 日漫国漫(同人/单行本/短篇)
 import os
 import sys
+from concurrent.futures import ThreadPoolExecutor
 
 here = os.path.dirname(os.path.abspath(__file__))
 sys.path[:] = [p for p in sys.path if os.path.abspath(p or '.') != here]
@@ -20,7 +21,7 @@ def du(path):
     return total
 
 
-KWS = ['异世界', 'deepseek', 'deepseek娘', '娘化', '修仙', '玄幻', 'ntr', 'NTR', '催眠', '多人', '深度求索']
+KWS = ['异世界', '修仙', '玄幻', 'NTR', '催眠', '多人', '群交', '后宫', 'deepseek', '深度求索', '娘化']
 COLOR_TAGS = ['全彩', '彩色', '彩漫', '彩頁', '彩页', '彩色版', '上色', 'coloring', 'color', 'full color', 'fullcolor', 'colour']
 BAD_CATS = ['韓漫', '韩漫', '美漫', '3D', 'cosplay', '英文站']
 
@@ -28,18 +29,14 @@ BAD_CATS = ['韓漫', '韩漫', '美漫', '3D', 'cosplay', '英文站']
 def is_color(album):
     tags = [str(t) for t in (getattr(album, 'tags', None) or [])]
     txt = ' '.join([str(getattr(album, 'name', '') or ''), str(getattr(album, 'description', '') or ''), ' '.join(tags)]).lower()
-    if any(w.lower() in txt for w in COLOR_TAGS):
-        return True
-    return False
+    return any(w.lower() in txt for w in COLOR_TAGS)
 
 
 def cat_ok(cat_title):
     if not cat_title:
         return True
     t = str(cat_title)
-    if any(b.lower() in t.lower() for b in BAD_CATS):
-        return False
-    return True
+    return not any(b.lower() in t.lower() for b in BAD_CATS)
 
 
 def main():
@@ -52,7 +49,7 @@ def main():
     option.client.impl = 'api'
     client = option.new_jm_client()
 
-    cand = {}
+    cand = []
     seen = set()
     for kw in KWS:
         for page in range(1, 4):
@@ -64,49 +61,60 @@ def main():
                     continue
                 items = list(getattr(pg, 'content', []) or [])
                 print('SEARCH kw=%s %s page=%s n=%s' % (kw, label, page, len(items)), flush=True)
-                if not items:
-                    break
                 for aid, info in items:
                     aid = str(aid)
                     if aid in seen:
                         continue
                     seen.add(aid)
-                    cand[aid] = (kw, info)
-        if len(cand) >= 400:
-            break
+                    cat = ''
+                    if isinstance(info, dict):
+                        c = info.get('category') or info.get('category_sub') or {}
+                        if isinstance(c, dict):
+                            cat = str(c.get('title') or '')
+                    cand.append((aid, cat, kw))
+                if len(items) == 0:
+                    break
     print('CAND_TOTAL', len(cand), flush=True)
 
-    chosen = []
-    for aid, (kw, info) in cand.items():
-        cat = ''
-        if isinstance(info, dict):
-            c = info.get('category') or info.get('category_sub') or {}
-            if isinstance(c, dict):
-                cat = str(c.get('title') or '')
+    def one(item):
+        aid, cat, kw = item
         if not cat_ok(cat):
-            print('SKIP cat=%s aid=%s' % (cat, aid), flush=True)
-            continue
+            return None
         try:
             album = client.get_album_detail(aid)
         except Exception as e:
             print('DETAIL_ERR %s %r' % (aid, e), flush=True)
-            continue
+            return None
         eps = list(getattr(album, 'episode_list', None) or [])
         if len(eps) != 1:
-            print('SKIP multi-ep=%d %s %s' % (len(eps), aid, str(getattr(album, 'name', ''))[:50]), flush=True)
-            continue
+            return None
         if not is_color(album):
-            print('SKIP not-color %s %s tags=%s' % (aid, str(getattr(album, 'name', ''))[:50], str(getattr(album, 'tags', ''))[:100]), flush=True)
-            continue
-        chosen.append((aid, getattr(album, 'name', '') or '', str(getattr(album, 'page_count', '')), cat, kw))
-        print('PICK %s | %s | pages=%s | cat=%s | kw=%s | tags=%s' % (
-            aid, str(getattr(album, 'name', ''))[:60], getattr(album, 'page_count', ''), cat, kw,
-            ','.join(str(t) for t in (getattr(album, 'tags', None) or []))[:120]), flush=True)
+            return None
+        nm = str(getattr(album, 'name', '') or '')
+        print('PICK %s | %s | pages=%s | cat=%s | kw=%s' % (aid, nm[:60], getattr(album, 'page_count', ''), cat, kw), flush=True)
+        return (kw, aid, nm, cat)
 
-    print('CHOSEN', len(chosen), flush=True)
+    picks = []
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        for r in ex.map(one, cand):
+            if r:
+                picks.append(r)
+    print('CHOSEN', len(picks), flush=True)
+
+    # 按关键词轮流取，保证各类都有
+    bykw = {}
+    for kw, aid, nm, cat in picks:
+        bykw.setdefault(kw, []).append((kw, aid, nm, cat))
+    ordered = []
+    while any(bykw.values()):
+        for kw in KWS:
+            lst = bykw.get(kw) or []
+            if lst:
+                ordered.append(lst.pop(0))
+    print('ORDERED', len(ordered), flush=True)
 
     albums = 0
-    for aid, nm, pages, cat, kw in chosen:
+    for kw, aid, nm, cat in ordered:
         cur = du(base)
         if cur >= target:
             break
