@@ -32,25 +32,31 @@ def main():
     option.client.impl = 'api'
     client = option.new_jm_client()
 
+    # 2026-12-17 主人：不要韩漫，只要国漫/日漫那种 ⇒ 只取 同人 / 单行本 / 短篇 三个分类（排除 韩漫 hanman、美漫 meiman）
+    cats = ['doujin', 'single', 'short']
     rank = []
     seen = set()
-    for page in range(1, 9):
-        try:
-            pg = client.month_ranking(page)
-        except Exception as e:
-            print('RANK_ERROR page=%s %r' % (page, e), flush=True)
-            break
-        items = list(getattr(pg, 'content', []) or [])
-        print('RANK page=%s count=%s' % (page, len(items)), flush=True)
-        if not items:
-            break
-        for aid, info in items:
-            aid = str(aid)
-            if aid in seen:
+    for page in range(1, 15):
+        got_any = False
+        for cat in cats:
+            try:
+                pg = client.month_ranking(page, category=cat)
+            except Exception as e:
+                print('RANK_ERROR cat=%s page=%s %r' % (cat, page, e), flush=True)
                 continue
-            seen.add(aid)
-            rank.append(aid)
-        if len(rank) >= 150:
+            items = list(getattr(pg, 'content', []) or [])
+            print('RANK cat=%s page=%s count=%s' % (cat, page, len(items)), flush=True)
+            if items:
+                got_any = True
+            for aid, info in items:
+                aid = str(aid)
+                if aid in seen:
+                    continue
+                seen.add(aid)
+                rank.append(aid)
+        if not got_any:
+            break
+        if len(rank) >= 400:
             break
 
     print('RANK_TOTAL %s' % len(rank), flush=True)
